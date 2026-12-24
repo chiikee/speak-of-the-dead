@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const IS_TOUCH = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const DEV_MODE = new URLSearchParams(location.search).has('dev');
+let devCrit = false;
 
 if (!CanvasRenderingContext2D.prototype.roundRect) {
   CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
@@ -272,15 +274,19 @@ class Zombie {
   }
 
   drawLabel(box) {
+    this.lastBox = box;
     const { kanaFs, roFs, pad, tw, th, tx, ty } = box;
     const slowed = targetSlowdownTimer > 0;
-    ctx.fillStyle = this.isFood ? 'rgba(5,46,22,0.9)' : (slowed ? 'rgba(8,145,178,0.9)' : 'rgba(0,0,0,0.85)');
+    ctx.save();
+    ctx.fillStyle = this.isFood ? 'rgba(5,46,22,0.92)' : (slowed ? 'rgba(8,145,178,0.9)' : 'rgba(0,0,0,0.85)');
     ctx.strokeStyle = this.isFood ? '#4ade80' : (this.isBoss ? '#facc15' : (slowed ? '#38bdf8' : '#dc2626'));
-    ctx.lineWidth = this.isBoss ? 2.5 : 1.5;
+    ctx.lineWidth = (this.isBoss || this.isFood) ? 2.5 : 1.5;
+    if (this.isFood) { ctx.shadowColor = '#4ade80'; ctx.shadowBlur = 12; }
     ctx.beginPath();
     ctx.roundRect(tx - tw / 2, ty - th / 2, tw, th, 6);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -309,22 +315,63 @@ const FOOD_HEAL = 30;
 const FOOD_LOW_HP = 40;      // food only shows up at or below this much health
 const FOOD_COOLDOWN = 600;   // frames at 60fps between one food leaving and the next arriving
 
+// Pick the horizontal lane farthest from active zombies so pickups don't spawn behind the crowd
+function bestFoodLane(spawnZ) {
+  const maxLane = clamp(0.55 * W / H, 0.35, 1) * 0.8;
+  const active = zombies.filter((z) => !z.isFood).map((z) => project(z.z, z.xn).x);
+  if (!active.length) return randomLane(0.7);
+  let bestXn = 0, bestClear = -1;
+  for (let i = 0; i < 9; i++) {
+    const xn = -maxLane + (2 * maxLane * i) / 8;
+    const x = project(spawnZ, xn).x;
+    const clear = Math.min(...active.map((zx) => Math.abs(zx - x)));
+    if (clear > bestClear) { bestClear = clear; bestXn = xn; }
+  }
+  return bestXn;
+}
+
 class Food extends Zombie {
   constructor(data) {
     super(data, false);
     this.isFood = true;
     this.icon = FOOD_ICONS[Math.floor(Math.random() * FOOD_ICONS.length)];
-    this.xn = randomLane(0.7);
+    this.z = Z_FAR * 0.8;
+    this.xn = bestFoodLane(this.z);
     // Steady pace (no wave ramp) so there's always time to say it
     this.speed = 0.8 * DIFFICULTY_SETTINGS[currentDifficulty].baseSpeed * Z_SPEED;
   }
 
   size(scale) { return scale * bodyBase() * 0.45; }
+  // Cap icon size so it stays crisp and readable without ballooning over the screen up close
+  iconSize(scale) { return clamp(this.size(scale) * 0.65, 32 * unit(), Math.max(48, 78 * unit())); }
+
+  // Float in the upper sky/horizon zone above the zombies so it stays readable at a glance
+  labelBox() {
+    const p = project(this.z, this.xn);
+    const scale = p.scale;
+    const u = unit();
+    const grow = 0.65 + 0.35 * Math.min(1, scale);
+    const kanaFs = Math.round(Math.max(24, 40 * grow * u));
+    const roFs = this.romaji ? Math.round(Math.max(16, 22 * grow * u)) : 0;
+    ctx.font = `bold ${kanaFs}px "Kosugi Maru", "Hiragino Sans", sans-serif`;
+    const kanaW = ctx.measureText(this.kana).width;
+    ctx.font = `bold ${roFs}px "Share Tech Mono", monospace`;
+    const roW = ctx.measureText(this.romaji).width;
+    const pad = Math.max(7, 11 * grow * u);
+    const tw = Math.max(kanaW, roW) + pad * 2;
+    const th = kanaFs + roFs + pad * 1.2;
+    const fs = this.iconSize(scale);
+    const tx = clamp(p.x, tw / 2 + 8, W - tw / 2 - 8);
+    const floatY = horizonY() * (0.48 + 0.32 * scale);
+    const minY = fs * 1.62 + th / 2 + 6; // leave room for the icon and pulsing ring above the tag
+    const ty = clamp(floatY, minY, Math.max(minY, H * 0.45));
+    return { kanaFs, roFs, pad, tw, th, tx, ty };
+  }
 
   // The icon sits just above the name tag and never gets too small to see
   iconPos() {
     const p = project(this.z, this.xn);
-    const fs = Math.max(30 * unit(), this.size(p.scale) * 0.8);
+    const fs = this.iconSize(p.scale);
     const box = this.labelBox();
     return { p, fs, x: box.tx, y: box.ty - box.th / 2 - fs * 0.65 };
   }
@@ -332,23 +379,25 @@ class Food extends Zombie {
   headPos() { const { x, y } = this.iconPos(); return { x, y }; }
 
   draw() {
-    const { p, fs, x, y } = this.iconPos();
-    const h = this.size(p.scale);
-    const cy = y - Math.sin(this.limbAngle) * fs * 0.06; // bobs gently
+    const { fs, x, y } = this.iconPos();
+    const bob = Math.sin(this.limbAngle) * fs * 0.08;
+    const cy = y + bob;
+    const pulse = 0.5 + 0.5 * Math.sin(this.limbAngle * 2.2);
+    this.lastIcon = { x, y: cy, r: fs * 0.8 };
 
     ctx.save();
-    ctx.globalAlpha = clamp(0.25 + p.scale * 2.2, 0, 1);
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    // Pulsing outer ring so the eye catches it immediately when low on HP
+    ctx.strokeStyle = `rgba(74,222,128,${(0.35 + 0.45 * pulse).toFixed(2)})`;
+    ctx.lineWidth = Math.max(2, fs * 0.07);
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y, h * 0.35, h * 0.07, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(x, cy, fs * (0.78 + 0.16 * pulse), 0, Math.PI * 2);
+    ctx.stroke();
 
-    ctx.globalAlpha = 1;
     ctx.shadowColor = '#4ade80';
-    ctx.shadowBlur = fs * 0.5;
-    ctx.fillStyle = 'rgba(74,222,128,0.3)';
+    ctx.shadowBlur = fs * 0.55;
+    ctx.fillStyle = 'rgba(20,83,45,0.55)';
     ctx.beginPath();
-    ctx.arc(x, cy, fs * 0.7, 0, Math.PI * 2);
+    ctx.arc(x, cy, fs * 0.72, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
 
@@ -457,7 +506,7 @@ function togglePause(by = 'user') {
     pauseOverlay.classList.add('hidden');
     // The game loop keeps running while paused, so no new loop is started here.
     // Recognition may have ended during the pause, so restart it (this runs inside the click).
-    if (speechEngine === 'browser') safeStartRecognition();
+    if (!DEV_MODE && speechEngine === 'browser') safeStartRecognition();
   }
 }
 
@@ -667,6 +716,7 @@ function updateGameLogic(dt) {
     const bank = foodBank();
     zombies.push(new Food(bank[Math.floor(Math.random() * bank.length)]));
     foodCooldown = FOOD_COOLDOWN;
+    soundEngine.playFoodSpawn();
     floatingTexts.push(new FloatingText('FOOD! SAY IT TO HEAL', W / 2, H * 0.3, '#4ade80'));
   }
 
@@ -761,9 +811,12 @@ function render() {
   if (screenShakeTimer > 0) {
     ctx.translate((Math.random() - 0.5) * screenShakeTimer * 0.8, (Math.random() - 0.5) * screenShakeTimer * 0.8);
   }
-  // Overlap on purpose: each zombie and its label drawn together far-to-near, so a nearer zombie's body and label
-  // both cover the words behind it until it's shot
-  zombies.forEach((z) => { z.draw(); z.drawLabel(z.labelBox()); });
+  // Zombies overlap on purpose far-to-near, so a nearer zombie covers words behind it until it's shot.
+  // Pickups (food) always draw on top so a low-HP rescue item is never hidden behind the horde.
+  const horde = zombies.filter((z) => !z.isFood);
+  const pickups = zombies.filter((z) => z.isFood);
+  horde.forEach((z) => { z.draw(); z.drawLabel(z.labelBox()); });
+  pickups.forEach((z) => { z.draw(); z.drawLabel(z.labelBox()); });
   particleEffects.forEach((p) => p.draw());
   mangaTexts.forEach((m) => m.draw());
   floatingTexts.forEach((f) => f.draw());
@@ -803,15 +856,22 @@ function returnToMainMenu() {
   $('gameover-overlay').classList.add('hidden');
   $('menu-overlay').classList.remove('hidden');
   $('hud-stats').classList.add('hidden');
+  const devBar = $('dev-bar');
+  if (devBar) devBar.classList.add('hidden');
   render();
 }
 
 function startGame() {
   soundEngine.init();
-  // On Android the browser's speech recognition hears only silence if the page also opens the
-  // mic (confirmed on a Pixel 9 Pro), so the shout meter stays off there with the browser engine.
-  const shareMic = !(IS_ANDROID && speechEngine === 'browser');
-  if (shareMic) initMicVolumeAnalyzer(); else stopMicVolumeAnalyzer();
+  // In ?dev mode stay completely silent: no mic prompt, no speech recognition, no Vosk capture
+  if (DEV_MODE) {
+    stopMicVolumeAnalyzer();
+  } else {
+    // On Android the browser's speech recognition hears only silence if the page also opens the
+    // mic (confirmed on a Pixel 9 Pro), so the shout meter stays off there with the browser engine.
+    const shareMic = !(IS_ANDROID && speechEngine === 'browser');
+    if (shareMic) initMicVolumeAnalyzer(); else stopMicVolumeAnalyzer();
+  }
   resizeCanvas();
 
   isGameRunning = true;
@@ -833,9 +893,13 @@ function startGame() {
   $('gameover-overlay').classList.add('hidden');
   $('pause-overlay').classList.add('hidden');
   $('hud-stats').classList.remove('hidden');
+  const devBar = $('dev-bar');
+  if (devBar) devBar.classList.remove('hidden');
 
   updateHUD();
-  if (speechEngine === 'browser') {
+  if (DEV_MODE) {
+    footerStatus('DEV MODE — click any label to shoot (Shift+click = CRIT)');
+  } else if (speechEngine === 'browser') {
     safeStartRecognition();
   } else if (isEnglishMode()) {
     useKeyboardInstead();
@@ -855,6 +919,8 @@ function startGame() {
 function gameOver() {
   isGameRunning = false;
   isPaused = false;
+  const devBar = $('dev-bar');
+  if (devBar) devBar.classList.add('hidden');
 
   const elapsedMinutes = Math.max(0.1, (Date.now() - gameStartTime - pausedTotal) / 60000);
   $('go-score').textContent = score;

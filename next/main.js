@@ -48,6 +48,95 @@ document.addEventListener('keydown', (e) => {
 if (window.ResizeObserver) new ResizeObserver(resizeCanvas).observe($('game-area'));
 window.addEventListener('resize', resizeCanvas);
 
+// --- DEV MODE (?dev): silent testing without a mic ---
+function findTargetAt(x, y) {
+  const inBox = (b) => b && x >= b.tx - b.tw / 2 - 4 && x <= b.tx + b.tw / 2 + 4 &&
+    y >= b.ty - b.th / 2 - 4 && y <= b.ty + b.th / 2 + 4;
+  const inCircle = (c) => c && Math.hypot(x - c.x, y - c.y) <= c.r;
+  // Pickups draw on top, so check them first; then nearest zombie first
+  const ordered = [...zombies].sort((a, b) => (b.isFood ? 1 : 0) - (a.isFood ? 1 : 0) || a.z - b.z);
+  return ordered.find((z) => inBox(z.lastBox) || (z.isFood && inCircle(z.lastIcon))) || null;
+}
+
+function setupDevMode() {
+  if (!DEV_MODE) return;
+  const badge = document.createElement('span');
+  badge.className = 'dev-badge';
+  badge.textContent = 'DEV';
+  $('app-version').after(badge);
+  $('mic-status-text').textContent = 'DEV mode (?dev): mic off — click any zombie or food label to fire.';
+  $('mic-dot').className = 'w-3 h-3 shrink-0 rounded-full bg-yellow-500';
+
+  const bar = document.createElement('div');
+  bar.id = 'dev-bar';
+  bar.className = 'dev-bar hidden';
+  const addBtn = (label, onClick) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dev-btn';
+    btn.textContent = label;
+    btn.addEventListener('click', (e) => { e.stopPropagation(); onClick(btn); });
+    bar.appendChild(btn);
+    return btn;
+  };
+  addBtn('CRIT', (btn) => {
+    devCrit = !devCrit;
+    btn.classList.toggle('dev-btn-active', devCrit);
+    btn.setAttribute('aria-pressed', devCrit);
+  });
+  addBtn('HP 40', () => {
+    if (!isGameRunning) return;
+    playerHp = FOOD_LOW_HP;
+    foodCooldown = 0;
+    updateHUD();
+  });
+  addBtn('FOOD', () => {
+    if (!isGameRunning) return;
+    const bank = foodBank();
+    zombies.push(new Food(bank[Math.floor(Math.random() * bank.length)]));
+    foodCooldown = FOOD_COOLDOWN;
+    soundEngine.playFoodSpawn();
+    floatingTexts.push(new FloatingText('FOOD! SAY IT TO HEAL', W / 2, H * 0.3, '#4ade80'));
+  });
+  addBtn('BOSS', () => {
+    if (!isGameRunning) return;
+    const item = KANA_BANKS.BOSS_PHRASES[Math.floor(Math.random() * KANA_BANKS.BOSS_PHRASES.length)];
+    zombies.push(new Zombie(item, true));
+    soundEngine.playBossAlert();
+    floatingTexts.push(new FloatingText('WARNING: BOSS APPROACHING!', W / 2, H * 0.3, '#c026d3'));
+  });
+  addBtn('RUSH', () => {
+    if (!isGameRunning) return;
+    triggerYabaiRush();
+  });
+  addBtn('-15 HP', () => {
+    if (!isGameRunning || isPaused) return;
+    playerHp -= 15;
+    combo = 1;
+    soundEngine.playDamage();
+    triggerDamageFlash();
+    if (playerHp <= 0) { playerHp = 0; updateHUD(); gameOver(); }
+    else updateHUD();
+  });
+  $('game-area').appendChild(bar);
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!isGameRunning || isPaused) return;
+    const rect = canvas.getBoundingClientRect();
+    const target = findTargetAt(e.clientX - rect.left, e.clientY - rect.top);
+    if (!target) return;
+    const crit = devCrit || e.shiftKey;
+    micPeak = crit ? 1.0 : 0;
+    updateSpeechBanner(`DEV: ${target.kana}${crit ? ' (CRIT)' : ''}`);
+    executeShot(target, true);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!isGameRunning || isPaused) { canvas.style.cursor = 'default'; return; }
+    const rect = canvas.getBoundingClientRect();
+    canvas.style.cursor = findTargetAt(e.clientX - rect.left, e.clientY - rect.top) ? 'crosshair' : 'default';
+  });
+}
+
 window.addEventListener('load', () => {
   setKanaMode('H_BASIC');
   setDifficulty('EASY');
@@ -60,6 +149,7 @@ window.addEventListener('load', () => {
     setEngine('local');
     $('mic-status-text').textContent = 'Brave blocks the browser speech service, so the built-in engine is selected.';
   }
+  setupDevMode();
   render();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!isGameRunning) render(); });
 });

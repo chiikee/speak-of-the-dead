@@ -49,6 +49,7 @@ class WebAudioSoundEngine {
   playZombieDeath() { this.tone('square', 180, 40, 0.3, 0.25); }
   playDamage() { this.tone('sawtooth', 120, 30, 0.5, 0.3, 0, true); }
   playHeal() { for (let i = 0; i < 4; i++) this.tone('sine', 523 * Math.pow(1.26, i), 523 * Math.pow(1.26, i), 0.15, 0.15, i * 0.07); }
+  playFoodSpawn() { this.tone('sine', 660, 660, 0.12, 0.09, 0); this.tone('sine', 880, 880, 0.12, 0.14, 0.09); }
   playBossAlert() { for (let i = 0; i < 3; i++) this.tone('sine', 440 + i * 110, 440 + i * 110, 0.2, 0.08, i * 0.1); }
 }
 const soundEngine = new WebAudioSoundEngine();

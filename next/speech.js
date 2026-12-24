@@ -168,7 +168,7 @@ function showProgress(prefix, loaded, total, label) {
 function showLocalProgress(loaded, total, label) { showProgress('local', loaded, total, label); }
 
 async function handleStartClick() {
-  const needsLoad = speechEngine === 'local' && !localReady && !isEnglishMode();
+  const needsLoad = !DEV_MODE && speechEngine === 'local' && !localReady && !isEnglishMode();
   if (needsLoad) {
     const btn = $('btn-start');
     btn.disabled = true;
