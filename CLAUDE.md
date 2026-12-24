@@ -27,7 +27,7 @@ Browser zombie shooter for practising Japanese kana. Zombies walk toward the pla
 - `shootNextInStream` walks a transcript and fires once per occurrence, so "やばいやばいやばい" = 3 shots. Single kana wait if the text could still become a longer on-screen word.
 - Built-in engines also get `fuzzyRomajiShot` (near misses, 1 slip per 4 letters; never for single kana).
 - Critical shout: mic peak ≥ 0.65 within ~1 s of a voice hit = double damage, +500.
-- Healing food (`next/` only so far): at ≤ 40 HP a `Food` (subclass of `Zombie`, `isFood`) floats in carrying a phrase from `FOOD_PHRASES`/`FOOD_EN`. It lives in `zombies`, so every matcher works on it; `executeShot` diverts it to `eatFood` (+30 HP). If it reaches the player it just disappears. 10 s cooldown between foods; food doesn't count toward `minOnScreen`.
+- Healing food: at ≤ 40 HP a `Food` (subclass of `Zombie`, `isFood`) floats in above the zombies in the clearest lane carrying a phrase from `FOOD_PHRASES`/`FOOD_EN`. It lives in `zombies`, so every matcher works on it; `executeShot` diverts it to `eatFood` (+30 HP). If it reaches the player it just disappears. 10 s cooldown between foods; food doesn't count toward `minOnScreen`, and always renders on top of zombies.
 - Difficulty in `DIFFICULTY_SETTINGS` (speed, spawn interval, `minOnScreen`); ramps every 4 kills.
 
 ## Speech engines
@@ -58,7 +58,7 @@ When promoting `next/` to the root:
 1. Tag the current root: `git tag -a vN -m "..."` and `git push origin vN`.
 2. If wanted, copy the root's index.html, CSS and JS into `old/vN/`. In its `speech.js` set `VOSK_MODEL_URL = '../../model.tar.gz'` (one shared model), and prefix its `<title>` with `[vN]`.
 3. Copy `next/` over the root and set the root's `VOSK_MODEL_URL` back to `'model.tar.gz'`. Set the root's `APP_VERSION` to `v(N+1).0` and `next/`'s to `v(N+2)-next`.
-Root is v2 (promoted 2026-10-31); `v1` is tagged and playable in `old/v1/`.
+Root is v3 (promoted 2026-12-24); `v1` is tagged and playable in `old/v1/`, `v2` is tagged. `?dev` silent testing mode lives in `next/` only.
 
 ## Testing
 - `npx serve` in the repo, open the "On Your Network" address. Phones need https for the mic.

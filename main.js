@@ -1,5 +1,5 @@
 // Shown small under Start, so a stale cached copy can be spotted.
-const APP_VERSION = 'v2.1';
+const APP_VERSION = 'v3.0';
 $('app-version').textContent = APP_VERSION;
 
 // --- EVENTS ---
